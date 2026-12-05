@@ -1,8 +1,8 @@
 {
     "id": "{3B2628A3-AA47-431F-BF65-074C7002174B}",
     "name": "Schulferien",
-    "type": 0,
-    "vendor": "",
+    "type": 3,
+    "vendor": "schulferien.eu",
     "aliases": [],
     "parentRequirements": [],
     "childRequirements": [],

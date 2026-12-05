@@ -5,7 +5,7 @@
 
 # Schulferien <!-- omit in toc -->
 
-Zeigt für ein Bundesland an, ob heute Schulferien sind, und nennt den Namen der Ferien.  
+Zeigt für ein Bundesland an, ob heute oder morgen Schulferien sind, wann sie enden und wann die nächsten Ferien beginnen.  
 
 ## Inhaltsverzeichnis <!-- omit in toc -->
 
@@ -27,9 +27,10 @@ Zeigt für ein Bundesland an, ob heute Schulferien sind, und nennt den Namen der
 ## 1. Funktionsumfang
 
 - Liest den Ferienkalender des eingestellten Bundeslandes von [schulferien.eu](https://www.schulferien.eu).
-- Zeigt an, ob heute Ferien sind, und nennt den Namen der Ferien.
+- Zeigt an, ob heute und ob morgen Ferien sind, und nennt den Namen der Ferien.
+- Nennt den letzten Ferientag, die nächsten Ferien mit ihrem ersten Tag und jeweils die Tage bis dahin.
 - Der Kalender wird einmal täglich kurz nach Mitternacht abgerufen, außerdem beim Übernehmen der Konfiguration und über `SCHOOL_Update`.
-- Schlägt ein Abruf fehl, behalten die Statusvariablen ihren Wert und der Abruf wird nach 15 Minuten wiederholt.
+- Schlägt ein Abruf fehl, werden die Statusvariablen aus den zuletzt geladenen Terminen berechnet und der Abruf wird nach 15 Minuten wiederholt.
 
 > [!NOTE]
 > Als Ferien gelten alle Termine, die der Anbieter im Ferienkalender des Bundeslandes führt. Dazu gehören auch einzelne unterrichtsfreie Tage, in Niedersachsen z. B. der Freitag nach Himmelfahrt.
@@ -45,7 +46,7 @@ Dieses Modul ist Bestandteil der [Schulferien Library](../README.md#3-software-i
 
 ## 4. Einrichten der Instanzen in Symcon
 
-Unter `Instanz hinzufügen` ist das Modul `Schulferien` unter dem Hersteller `(Kern)` bzw. über den Schnellfilter `Schulferien` zu finden.  
+Unter `Instanz hinzufügen` ist das Modul `Schulferien` unter dem Hersteller `schulferien.eu` bzw. über den Schnellfilter `Schulferien` zu finden.  
 
 ![Instanz hinzufügen](../imgs/create.png)
 
@@ -85,27 +86,41 @@ IPS_ApplyChanges(12345);
 | Status | Bedeutung                                                                                      |
 | :----- | :--------------------------------------------------------------------------------------------- |
 | 102    | Aktiv, der letzte Abruf war erfolgreich                                                        |
-| 201    | Kalender konnte nicht geladen werden. Der Abruf wird alle 15 Minuten wiederholt.               |
+| 201    | Kalender konnte nicht geladen werden. Der Abruf wird alle 15 Minuten wiederholt, bis dahin gelten die zuletzt geladenen Termine. |
 | 202    | Ungültige URL. Es wird kein Kalender abgerufen, bis die Basis-URL korrigiert ist.              |
 
 Die Schaltfläche `Aktualisieren` ruft den Kalender sofort ab.  
 
 ## 5. Statusvariablen
 
-| Ident           | Name          | Typ     | Beschreibung                                                                                                        |
-| :-------------- | :------------ | :------ | :------------------------------------------------------------------------------------------------------------------ |
-| IsSchoolHoliday | Sind Ferien ? | boolean | `true`, wenn heute Ferien sind, angezeigt als „Ja“ bzw. „Nein“                                                      |
-| SchoolHoliday   | Ferien        | string  | Name der aktuellen Ferien, wie ihn der Anbieter liefert (z. B. „Osterferien Niedersachsen 2026“), sonst „Keine Ferien“ |
+| Ident                   | Name                  | Typ     | Beschreibung |
+| :---------------------- | :-------------------- | :------ | :----------- |
+| IsSchoolHoliday         | Sind Ferien ?         | boolean | `true`, wenn heute Ferien sind, angezeigt als „Ja“ bzw. „Nein“ |
+| SchoolHoliday           | Ferien                | string  | Name der heutigen Ferien, wie ihn der Anbieter liefert (z. B. „Osterferien Niedersachsen 2026“), sonst „Keine Ferien“ |
+| SchoolHolidayEnd        | Ferienende            | integer | Letzter Ferientag der laufenden Ferien. Sind heute keine Ferien, der letzte Tag der nächsten Ferien. |
+| DaysUntilEnd            | Tage bis Ferienende   | integer | Verbleibende Ferientage einschließlich heute, am letzten Ferientag `1`. Außerhalb der Ferien `0`. |
+| IsSchoolHolidayTomorrow | Morgen Ferien ?       | boolean | `true`, wenn morgen Ferien sind |
+| NextSchoolHoliday       | Nächste Ferien        | string  | Name der nächsten Ferien, die nach heute beginnen |
+| SchoolHolidayStart      | Ferienbeginn          | integer | Erster Tag der nächsten Ferien |
+| DaysUntilStart          | Tage bis Ferienbeginn | integer | Tage von heute bis zum ersten Tag der nächsten Ferien, am Tag davor `1`. Solange Ferien sind `0`. |
 
-Für Auswertungen in Skripten und Ereignissen die Variable „Sind Ferien ?“ verwenden. Der Text der Variable „Ferien“ stammt vom Anbieter und kann sich ändern.  
+Die Variablen „Ferienende“ und „Ferienbeginn“ enthalten einen Zeitstempel (Mitternacht) und werden als Datum angezeigt.  
+
+Während der Ferien nennen „Nächste Ferien“ und „Ferienbeginn“ die darauf folgenden Ferien. Termine, die sich überschneiden oder direkt aneinander anschließen, gelten als zusammenhängende Ferien. Wochenenden vor oder nach den Ferien zählen nicht dazu.  
+
+Sind dem Anbieter keine weiteren Ferien bekannt, bleibt „Nächste Ferien“ leer und die zugehörigen Werte stehen auf `0`.  
+
+Für Auswertungen in Skripten und Ereignissen die Variablen „Sind Ferien ?“ und „Morgen Ferien ?“ verwenden. Die Namen der Ferien stammen vom Anbieter und können sich ändern.  
 
 ## 6. Visualisierung
 
 ### Kachel Visualisierung
 
+![Kachel Visualisierung](imgs/tile_instance.png)
+
 ![Kachel Visualisierung](imgs/tile_list.png)
 
-Das Bild zeigt die maximierte Instanz mit beiden Statusvariablen. Beide Variablen sind reine Anzeigen und lassen sich nicht bedienen.
+Die Kachel zeigt die ersten Statusvariablen, die übrigen erscheinen beim Aufklappen. Das zweite Bild zeigt die maximierte Instanz mit allen Statusvariablen. Die Variablen sind reine Anzeigen und lassen sich nicht bedienen.
 
 ### WebFront Visualisierung
 
@@ -120,7 +135,7 @@ bool SCHOOL_Update(integer $InstanzID);
 Ruft den Ferienkalender sofort ab und aktualisiert die Statusvariablen.
 
 - `$InstanzID`: ID der Schulferien-Instanz.
-- Rückgabe: `true`, wenn der Kalender geladen und ausgewertet wurde. Bei `false` wird die Ursache als Fehlermeldung ausgegeben (Kalender konnte nicht geladen werden, ungültige URL); die Statusvariablen behalten dann ihren Wert.
+- Rückgabe: `true`, wenn der Kalender geladen und ausgewertet wurde. Bei `false` wird die Ursache als Fehlermeldung ausgegeben (Kalender konnte nicht geladen werden, ungültige URL).
 - Ob heute Ferien sind, steht nicht im Rückgabewert, sondern in der Statusvariable „Sind Ferien ?“.
 
 **Beispiel:**

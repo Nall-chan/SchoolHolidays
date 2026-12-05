@@ -17,8 +17,10 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/libs/SchoolHolidaysConstants.php';
 require_once dirname(__DIR__) . '/libs/HolidayCalendar.php';
 
+use SchoolHolidays\Attribute;
 use SchoolHolidays\HolidayCalendar;
 use SchoolHolidays\InstanceStatus;
+use SchoolHolidays\Presentation;
 use SchoolHolidays\Property;
 use SchoolHolidays\Provider;
 use SchoolHolidays\Timer;
@@ -26,7 +28,8 @@ use SchoolHolidays\Variable;
 
 /**
  * Schulferien ist die Klasse für das Symcon-Modul 'Schulferien'.
- * Sie liest den Ferienkalender eines Bundeslandes von schulferien.eu und zeigt an, ob heute Ferien sind.
+ * Sie liest den Ferienkalender eines Bundeslandes von schulferien.eu und zeigt an, ob heute oder morgen Ferien sind,
+ * wann die Ferien enden und wann die nächsten Ferien beginnen.
  * Erweitert IPSModuleStrict.
  */
 class Schulferien extends IPSModuleStrict
@@ -39,6 +42,7 @@ class Schulferien extends IPSModuleStrict
         parent::Create();
         $this->RegisterPropertyInteger(Property::Region, 2);
         $this->RegisterPropertyString(Property::BaseURL, Provider::DefaultURL);
+        $this->RegisterAttributeString(Attribute::Calendar, '');
         $this->RegisterTimer(Timer::Update, 0, 'SCHOOL_Update($_IPS[\'TARGET\']);');
     }
 
@@ -73,42 +77,14 @@ class Schulferien extends IPSModuleStrict
     {
         parent::ApplyChanges();
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
-        $this->RegisterVariableBoolean(
-            Variable::IsSchoolHoliday,
-            $this->Translate('Is school holiday'),
-            [
-                'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
-                'OPTIONS'      => json_encode([
-                    [
-                        'Value'              => false,
-                        'Caption'            => $this->Translate('No'),
-                        'IconActive'         => false,
-                        'IconValue'          => '',
-                        'ColorActive'        => false,
-                        'ColorValue'         => -1,
-                        'ContentColorActive' => false,
-                        'ContentColorValue'  => -1
-                    ],
-                    [
-                        'Value'              => true,
-                        'Caption'            => $this->Translate('Yes'),
-                        'IconActive'         => false,
-                        'IconValue'          => '',
-                        'ColorActive'        => false,
-                        'ColorValue'         => -1,
-                        'ContentColorActive' => false,
-                        'ContentColorValue'  => -1
-                    ]
-                ])
-            ]
-        );
-        $this->RegisterVariableString(
-            Variable::SchoolHoliday,
-            $this->Translate('School holiday'),
-            [
-                'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION
-            ]
-        );
+        $this->RegisterVariableBoolean(Variable::IsSchoolHoliday, $this->Translate('Is school holiday'), $this->YesNoPresentation(), 1);
+        $this->RegisterVariableString(Variable::SchoolHoliday, $this->Translate('School holiday'), ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 2);
+        $this->RegisterVariableInteger(Variable::End, $this->Translate('End of school holiday'), $this->DatePresentation(), 3);
+        $this->RegisterVariableInteger(Variable::DaysUntilEnd, $this->Translate('Days until end of school holiday'), $this->DaysPresentation(), 4);
+        $this->RegisterVariableBoolean(Variable::IsSchoolHolidayTomorrow, $this->Translate('Is school holiday tomorrow'), $this->YesNoPresentation(), 5);
+        $this->RegisterVariableString(Variable::NextSchoolHoliday, $this->Translate('Next school holiday'), ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 6);
+        $this->RegisterVariableInteger(Variable::Start, $this->Translate('Start of school holiday'), $this->DatePresentation(), 7);
+        $this->RegisterVariableInteger(Variable::DaysUntilStart, $this->Translate('Days until start of school holiday'), $this->DaysPresentation(), 8);
         if (!$this->IsValidURL()) {
             $this->SetTimerInterval(Timer::Update, 0);
             $this->SetStatus(InstanceStatus::InvalidURL);
@@ -141,6 +117,7 @@ class Schulferien extends IPSModuleStrict
     /**
      * Symcon-Instanz-Funktion 'SCHOOL_Update'.
      * Liest den Ferienkalender und befüllt die Statusvariablen.
+     * Schlägt der Abruf fehl, werden die Statusvariablen aus den zuletzt geladenen Terminen berechnet.
      * Der nächste Abruf erfolgt kurz nach Mitternacht, nach einem Fehler bereits nach 15 Minuten.
      *
      * @return bool True bei Erfolg, sonst false.
@@ -151,24 +128,111 @@ class Schulferien extends IPSModuleStrict
             echo $this->Translate('Invalid URL.') . PHP_EOL;
             return false;
         }
+        // Der Zwischenspeicher gilt nur für die Einstellungen, mit denen er geladen wurde
+        $CacheKey = md5($this->ReadPropertyString(Property::BaseURL) . '|' . $this->ReadPropertyInteger(Property::Region));
+        $Result = true;
         try {
             $Events = $this->LoadEvents();
+            $this->WriteAttributeString(Attribute::Calendar, json_encode(['Key' => $CacheKey, 'Events' => $Events]));
+            $this->SetStatus(IS_ACTIVE);
+            $this->SetTimerInterval(Timer::Update, (strtotime('tomorrow') - time() + Timer::SecondsAfterMidnight) * 1000);
         } catch (Exception $Exception) {
             $this->SendDebug('ERROR', $Exception->getMessage(), 0);
             $this->SetStatus(InstanceStatus::LoadError);
             $this->SetTimerInterval(Timer::Update, Timer::RetrySeconds * 1000);
             echo $this->Translate('Calendar could not be loaded.') . PHP_EOL;
-            return false;
+            $Result = false;
+            // Mit den zuletzt geladenen Terminen weiterrechnen; ohne diese behalten die Variablen ihren Wert
+            $Cache = json_decode($this->ReadAttributeString(Attribute::Calendar), true);
+            if (!is_array($Cache) || (($Cache['Key'] ?? '') !== $CacheKey) || !is_array($Cache['Events'] ?? null)) {
+                return false;
+            }
+            $Events = $Cache['Events'];
         }
-        $this->SetStatus(IS_ACTIVE);
-        $Holiday = HolidayCalendar::Find($Events, date('Ymd'));
-        $this->SendDebug('FOUND', $Holiday, 0);
-        $this->SetValue(Variable::SchoolHoliday, ($Holiday == '') ? $this->Translate('No school holidays') : $Holiday);
-        $this->SetValue(Variable::IsSchoolHoliday, $Holiday != '');
-        $this->SetTimerInterval(Timer::Update, (strtotime('tomorrow') - time() + Timer::SecondsAfterMidnight) * 1000);
-        return true;
+        $State = HolidayCalendar::Evaluate($Events, date('Ymd'));
+        $this->SendDebug('STATE', json_encode($State), 0);
+        $this->SetValue(Variable::IsSchoolHoliday, $State[HolidayCalendar::Holiday] != '');
+        $this->SetValue(Variable::SchoolHoliday, ($State[HolidayCalendar::Holiday] == '') ? $this->Translate('No school holidays') : $State[HolidayCalendar::Holiday]);
+        $this->SetValue(Variable::End, $this->ToTimestamp($State[HolidayCalendar::LastDay]));
+        $this->SetValue(Variable::DaysUntilEnd, $State[HolidayCalendar::DaysUntilEnd]);
+        $this->SetValue(Variable::IsSchoolHolidayTomorrow, $State[HolidayCalendar::Tomorrow]);
+        $this->SetValue(Variable::NextSchoolHoliday, $State[HolidayCalendar::Next]);
+        $this->SetValue(Variable::Start, $this->ToTimestamp($State[HolidayCalendar::NextStart]));
+        $this->SetValue(Variable::DaysUntilStart, $State[HolidayCalendar::DaysUntilStart]);
+        return $Result;
     }
 
+    /**
+     * Darstellung für Wahrheitswerte als „Ja“ bzw. „Nein“.
+     *
+     * @return array Die Darstellung für RegisterVariableBoolean.
+     */
+    private function YesNoPresentation(): array
+    {
+        $Options = [];
+        foreach ([false => 'No', true => 'Yes'] as $Value => $Caption) {
+            $Options[] = [
+                'Value'              => (bool) $Value,
+                'Caption'            => $this->Translate($Caption),
+                'IconActive'         => false,
+                'IconValue'          => '',
+                'ColorActive'        => false,
+                'ColorValue'         => -1,
+                'ContentColorActive' => false,
+                'ContentColorValue'  => -1
+            ];
+        }
+        return [
+            'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
+            'OPTIONS'      => json_encode($Options)
+        ];
+    }
+
+    /**
+     * Darstellung für ein Datum mit Wochentag, ohne Uhrzeit.
+     *
+     * @return array Die Darstellung für RegisterVariableInteger.
+     */
+    private function DatePresentation(): array
+    {
+        return [
+            'PRESENTATION'    => Presentation::DateTime,
+            'DATE'            => 1,
+            'TIME'            => 0,
+            'DAY_OF_THE_WEEK' => true,
+            'MONTH_TEXT'      => false
+        ];
+    }
+
+    /**
+     * Darstellung für eine Anzahl Tage.
+     * Ohne Intervall für „1 Tag“: Das klassische WebFront zeigt dessen Suffix bei jedem Wert an.
+     *
+     * @return array Die Darstellung für RegisterVariableInteger.
+     */
+    private function DaysPresentation(): array
+    {
+        return [
+            'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
+            'DIGITS'       => 0,
+            'SUFFIX'       => $this->Translate(' days')
+        ];
+    }
+
+    /**
+     * Wandelt einen Tag in einen Zeitstempel (Mitternacht, Ortszeit).
+     *
+     * @param string $Day Der Tag im Format JJJJMMTT oder ein leerer String.
+     *
+     * @return int Der Zeitstempel oder 0, wenn kein Tag bekannt ist.
+     */
+    private function ToTimestamp(string $Day): int
+    {
+        if (strlen($Day) != 8) {
+            return 0;
+        }
+        return mktime(0, 0, 0, (int) substr($Day, 4, 2), (int) substr($Day, 6, 2), (int) substr($Day, 0, 4));
+    }
     /**
      * Prüft, ob die eingestellte Adresse eine http(s)-Adresse ist.
      * Andere Schemata (z. B. lokale Dateien) werden nicht geladen.
@@ -187,6 +251,7 @@ class Schulferien extends IPSModuleStrict
     /**
      * Lädt die Ferientermine des aktuellen Jahres.
      * Im Januar zusätzlich die des Vorjahres, da die Weihnachtsferien nur im Kalender des Jahres stehen, in dem sie beginnen.
+     * Stehen im Kalender keine kommenden Ferien mehr, zusätzlich die des Folgejahres.
      *
      * @throws Exception Wenn ein Kalender nicht geladen werden konnte.
      *
@@ -199,7 +264,16 @@ class Schulferien extends IPSModuleStrict
         if ((int) date('n') == 1) {
             $Events = HolidayCalendar::Parse($this->LoadCalendar($Year - 1));
         }
-        return array_merge($Events, HolidayCalendar::Parse($this->LoadCalendar($Year)));
+        $Events = array_merge($Events, HolidayCalendar::Parse($this->LoadCalendar($Year)));
+        if (HolidayCalendar::Evaluate($Events, date('Ymd'))[HolidayCalendar::Next] == '') {
+            try {
+                $Events = array_merge($Events, HolidayCalendar::Parse($this->LoadCalendar($Year + 1)));
+            } catch (Exception $Exception) {
+                // Zusatzabfrage: Ohne Folgejahr bleiben nur die nächsten Ferien unbekannt
+                $this->SendDebug('ERROR', $Exception->getMessage(), 0);
+            }
+        }
+        return $Events;
     }
 
     /**

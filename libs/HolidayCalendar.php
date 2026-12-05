@@ -39,6 +39,41 @@ class HolidayCalendar
     public const End = 'End';
 
     /**
+     * Schlüssel der Auswertung: Name der heutigen Ferien oder ein leerer String.
+     */
+    public const Holiday = 'Holiday';
+
+    /**
+     * Schlüssel der Auswertung: true, wenn morgen Ferien sind.
+     */
+    public const Tomorrow = 'Tomorrow';
+
+    /**
+     * Schlüssel der Auswertung: Name der nächsten Ferien oder ein leerer String.
+     */
+    public const Next = 'Next';
+
+    /**
+     * Schlüssel der Auswertung: erster Tag der nächsten Ferien (JJJJMMTT) oder ein leerer String.
+     */
+    public const NextStart = 'NextStart';
+
+    /**
+     * Schlüssel der Auswertung: Tage bis zum ersten Tag der nächsten Ferien, 0 solange Ferien sind.
+     */
+    public const DaysUntilStart = 'DaysUntilStart';
+
+    /**
+     * Schlüssel der Auswertung: letzter Tag der laufenden, sonst der nächsten Ferien (JJJJMMTT) oder ein leerer String.
+     */
+    public const LastDay = 'LastDay';
+
+    /**
+     * Schlüssel der Auswertung: verbleibende Ferientage einschließlich heute, 0 außerhalb der Ferien.
+     */
+    public const DaysUntilEnd = 'DaysUntilEnd';
+
+    /**
      * Prüft, ob die Daten ein iCal-Kalender sind (und z. B. keine Fehlerseite des Anbieters).
      *
      * @param string $Data Die geladenen Daten.
@@ -94,6 +129,10 @@ class HolidayCalendar
             switch ($Property) {
                 case 'SUMMARY':
                     $Event[self::Name] = trim(self::Unescape($Value));
+                    if (!mb_check_encoding($Event[self::Name], 'UTF-8')) {
+                        // Statusvariablen und der Zwischenspeicher brauchen gültiges UTF-8
+                        $Event[self::Name] = mb_convert_encoding($Event[self::Name], 'UTF-8', 'ISO-8859-1');
+                    }
                     break;
                 case 'DTSTART':
                 case 'DTEND':
@@ -127,6 +166,72 @@ class HolidayCalendar
     }
 
     /**
+     * Wertet die Termine für einen Tag aus.
+     * Direkt aneinander anschließende Termine gelten als zusammenhängende Ferien.
+     *
+     * @param array<int, array{Name: string, Start: string, End: string}> $Events Die Termine aus Parse().
+     * @param string                                                      $Today  Der Tag im Format JJJJMMTT.
+     *
+     * @return array{Holiday: string, Tomorrow: bool, Next: string, NextStart: string, DaysUntilStart: int, LastDay: string, DaysUntilEnd: int}
+     */
+    public static function Evaluate(array $Events, string $Today): array
+    {
+        $Holiday = self::Find($Events, $Today);
+        // Ende (exklusiv) der laufenden Ferien
+        $End = '';
+        if ($Holiday != '') {
+            $End = self::ChainEnd($Events, self::NextDay($Today));
+        }
+        // Nächste Ferien: frühester Beginn nach heute, der nicht zu den laufenden Ferien gehört
+        $Next = null;
+        foreach ($Events as $Event) {
+            if (strcmp($Event[self::Start], ($End != '') ? $End : $Today) <= 0) {
+                continue;
+            }
+            if (($Next === null) || (strcmp($Event[self::Start], $Next[self::Start]) < 0)) {
+                $Next = $Event;
+            }
+        }
+        if (($End == '') && ($Next !== null)) {
+            $End = self::ChainEnd($Events, $Next[self::End]);
+        }
+        $LastDay = ($End == '') ? '' : self::AddDays($End, -1);
+        return [
+            self::Holiday        => $Holiday,
+            self::Tomorrow       => self::Find($Events, self::NextDay($Today)) != '',
+            self::Next           => ($Next === null) ? '' : $Next[self::Name],
+            self::NextStart      => ($Next === null) ? '' : $Next[self::Start],
+            // Solange Ferien sind, steht der Zähler bis zum Ferienbeginn auf 0
+            self::DaysUntilStart => (($Next === null) || ($Holiday != '')) ? 0 : self::DaysBetween($Today, $Next[self::Start]),
+            self::LastDay        => $LastDay,
+            // Verbleibende Ferientage einschließlich heute, außerhalb der Ferien 0
+            self::DaysUntilEnd   => (($LastDay == '') || ($Holiday == '')) ? 0 : self::DaysBetween($Today, $LastDay) + 1
+        ];
+    }
+
+    /**
+     * Verlängert ein Ende (exklusiv) um alle Termine, die sich überschneiden oder direkt anschließen.
+     *
+     * @param array<int, array{Name: string, Start: string, End: string}> $Events Die Termine aus Parse().
+     * @param string                                                      $End    Erster Tag nach den Ferien (JJJJMMTT).
+     *
+     * @return string Erster Tag nach den zusammenhängenden Ferien (JJJJMMTT).
+     */
+    private static function ChainEnd(array $Events, string $End): string
+    {
+        do {
+            $Extended = false;
+            foreach ($Events as $Event) {
+                if ((strcmp($Event[self::Start], $End) <= 0) && (strcmp($Event[self::End], $End) > 0)) {
+                    $End = $Event[self::End];
+                    $Extended = true;
+                }
+            }
+        } while ($Extended);
+        return $End;
+    }
+
+    /**
      * Liefert den Folgetag.
      *
      * @param string $Day Der Tag im Format JJJJMMTT.
@@ -135,8 +240,40 @@ class HolidayCalendar
      */
     private static function NextDay(string $Day): string
     {
-        $Date = \DateTimeImmutable::createFromFormat('!Ymd', $Day);
-        return ($Date === false) ? $Day : $Date->modify('+1 day')->format('Ymd');
+        return self::AddDays($Day, 1);
+    }
+
+    /**
+     * Verschiebt einen Tag um eine Anzahl Tage.
+     *
+     * @param string $Day  Der Tag im Format JJJJMMTT.
+     * @param int    $Days Anzahl der Tage, negativ für die Vergangenheit.
+     *
+     * @return string Der verschobene Tag im Format JJJJMMTT.
+     */
+    private static function AddDays(string $Day, int $Days): string
+    {
+        $Date = \DateTimeImmutable::createFromFormat('!Ymd', $Day, new \DateTimeZone('UTC'));
+        return ($Date === false) ? $Day : $Date->modify(sprintf('%+d days', $Days))->format('Ymd');
+    }
+
+    /**
+     * Anzahl der Tage zwischen zwei Tagen.
+     *
+     * @param string $From Der frühere Tag im Format JJJJMMTT.
+     * @param string $To   Der spätere Tag im Format JJJJMMTT.
+     *
+     * @return int Anzahl der Tage, 0 bei ungültigen Angaben.
+     */
+    private static function DaysBetween(string $From, string $To): int
+    {
+        $Zone = new \DateTimeZone('UTC');
+        $Start = \DateTimeImmutable::createFromFormat('!Ymd', $From, $Zone);
+        $End = \DateTimeImmutable::createFromFormat('!Ymd', $To, $Zone);
+        if (($Start === false) || ($End === false)) {
+            return 0;
+        }
+        return (int) $Start->diff($End)->format('%r%a');
     }
 
     /**

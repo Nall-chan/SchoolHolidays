@@ -129,6 +129,59 @@ class ModuleTest extends TestCase
     }
 
     /**
+     * Die Variablen entsprechen der Auswertung der geladenen Termine; Datumswerte sind Mitternacht in Ortszeit.
+     */
+    public function testUpdateSetsAllVariables(): void
+    {
+        $Iid = IPS_CreateInstance(self::ModuleID);
+        $Events = SchoolHolidays\HolidayCalendar::Parse(file_get_contents(__DIR__ . '/fixtures/niedersachsen-2026.ics'));
+        $State = SchoolHolidays\HolidayCalendar::Evaluate($Events, date('Ymd'));
+        if ($State['Next'] == '') {
+            // Ohne kommende Ferien lädt das Modul zusätzlich das Folgejahr (der Testserver liefert dafür 2025)
+            $this->assertCount(((int) date('n') == 1) ? 3 : 2, FakeCalendarServer::$Requests);
+            return;
+        }
+        $Timestamp = fn (string $Day): int => ($Day == '') ? 0 : mktime(0, 0, 0, (int) substr($Day, 4, 2), (int) substr($Day, 6, 2), (int) substr($Day, 0, 4));
+        $Expected = [
+            'IsSchoolHolidayTomorrow' => $State['Tomorrow'],
+            'NextSchoolHoliday'       => $State['Next'],
+            'SchoolHolidayStart'      => $Timestamp($State['NextStart']),
+            'DaysUntilStart'          => $State['DaysUntilStart'],
+            'SchoolHolidayEnd'        => $Timestamp($State['LastDay']),
+            'DaysUntilEnd'            => $State['DaysUntilEnd']
+        ];
+        foreach ($Expected as $Ident => $Value) {
+            $this->assertSame($Value, GetValue(IPS_GetObjectIDByIdent($Ident, $Iid)), $Ident);
+        }
+    }
+
+    /**
+     * Ohne erreichbaren Anbieter rechnet das Modul mit den zuletzt geladenen Terminen weiter,
+     * aber nur, solange Bundesland und Adresse dieselben sind.
+     */
+    public function testCacheIsUsedOnLoadError(): void
+    {
+        $Iid = IPS_CreateInstance(self::ModuleID);
+        $Intf = IPS\InstanceManager::getInstanceInterface($Iid);
+        $Cache = json_decode($Intf->GetPersistence()['attributes']['Calendar'], true);
+        $this->assertNotEmpty($Cache['Events']);
+        $Message = $Intf->Translate('Calendar could not be loaded.') . PHP_EOL;
+        $this->expectOutputString($Message . $Message);
+        FakeCalendarServer::$Available = false;
+        // Jede Auswertung schreibt eine Debug-Meldung STATE
+        $Evaluations = fn (): int => count(array_filter(IPS\DebugServer::getDebugMessages($Iid), fn (array $Debug): bool => $Debug['Message'] == 'STATE'));
+        $Before = $Evaluations();
+        $this->assertFalse($Intf->Update());
+        $this->assertSame(201, IPS_GetInstance($Iid)['InstanceStatus']);
+        $this->assertSame($Before + 1, $Evaluations());
+        // Anderes Bundesland: Der Zwischenspeicher passt nicht mehr, es wird nichts ausgewertet
+        IPS_SetConfiguration($Iid, json_encode(['Region' => 7]));
+        IPS_ApplyChanges($Iid);
+        $this->assertSame(201, IPS_GetInstance($Iid)['InstanceStatus']);
+        $this->assertSame($Before + 1, $Evaluations());
+    }
+
+    /**
      * Liefert der Anbieter statt eines Kalenders z. B. eine Fehlerseite, ist das ein Ladefehler.
      */
     public function testNoCalendarReceived(): void
@@ -197,8 +250,14 @@ class ModuleTest extends TestCase
         $Intf = IPS\InstanceManager::getInstanceInterface($Iid);
         $Definitions = json_decode(file_get_contents(__DIR__ . '/presentations.json'), true);
         $Expected = [
-            'IsSchoolHoliday' => [VARIABLETYPE_BOOLEAN, 'Is school holiday'],
-            'SchoolHoliday'   => [VARIABLETYPE_STRING, 'School holiday']
+            'IsSchoolHoliday'         => [VARIABLETYPE_BOOLEAN, 'Is school holiday'],
+            'SchoolHoliday'           => [VARIABLETYPE_STRING, 'School holiday'],
+            'SchoolHolidayEnd'        => [VARIABLETYPE_INTEGER, 'End of school holiday'],
+            'DaysUntilEnd'            => [VARIABLETYPE_INTEGER, 'Days until end of school holiday'],
+            'IsSchoolHolidayTomorrow' => [VARIABLETYPE_BOOLEAN, 'Is school holiday tomorrow'],
+            'NextSchoolHoliday'       => [VARIABLETYPE_STRING, 'Next school holiday'],
+            'SchoolHolidayStart'      => [VARIABLETYPE_INTEGER, 'Start of school holiday'],
+            'DaysUntilStart'          => [VARIABLETYPE_INTEGER, 'Days until start of school holiday']
         ];
         $this->assertCount(count($Expected), IPS_GetChildrenIDs($Iid));
         foreach ($Expected as $Ident => [$Type, $Name]) {
@@ -210,12 +269,17 @@ class ModuleTest extends TestCase
             $Presentation = $Variable['VariablePresentation'];
             $this->assertArrayHasKey($Presentation['PRESENTATION'], $Definitions, $Ident);
             $Definition = $Definitions[$Presentation['PRESENTATION']];
+            if (isset($Definition['variableType'])) {
+                $this->assertContains($Type, $Definition['variableType'], $Ident);
+            }
             $Allowed = $Definition['parameters'];
             $OptionFields = [];
+            $IntervalFields = [];
             foreach ($Definition['groups'] as $Group) {
                 if (in_array($Type, $Group['variableType'], true)) {
                     $Allowed = array_merge($Allowed, $Group['parameters']);
                     $OptionFields = $Group['OPTIONS'] ?? [];
+                    $IntervalFields = $Group['INTERVALS'] ?? [];
                 }
             }
             foreach ($Presentation as $Parameter => $Value) {
@@ -223,6 +287,15 @@ class ModuleTest extends TestCase
                     continue;
                 }
                 $this->assertContains($Parameter, $Allowed, $Ident . ': ' . $Parameter);
+                if (isset($Definition['types'][$Parameter])) {
+                    // Ein falscher Typ ergibt „Parameter … has wrong type“ und die Variable zeigt den Rohwert
+                    $this->assertSame($Definition['types'][$Parameter], gettype($Value), $Ident . ': ' . $Parameter);
+                }
+                if ($Parameter == 'INTERVALS') {
+                    foreach (json_decode($Value, true) as $Interval) {
+                        $this->assertSame([], array_diff(array_keys($Interval), $IntervalFields), $Ident . ': unbekannte Felder in INTERVALS');
+                    }
+                }
                 if ($Parameter == 'OPTIONS') {
                     foreach (json_decode($Value, true) as $Option) {
                         $this->assertSame([], array_diff(array_keys($Option), $OptionFields), $Ident . ': unbekannte Felder in OPTIONS');

@@ -73,6 +73,83 @@ class HolidayCalendarTest extends TestCase
         $this->assertSame('', HolidayCalendar::Find(array_merge($LastYear, $ThisYear), '20260106'));
     }
 
+    /**
+     * Erwartet: [Ferien heute, morgen Ferien, nächste Ferien, Beginn, Tage bis Beginn, letzter Ferientag, verbleibende Ferientage].
+     */
+    public static function States(): array
+    {
+        $Winter = 'Winterferien / Halbjahresferien Niedersachsen 2026';
+        return [
+            'vor den ersten Ferien'           => ['20260110', ['', false, $Winter, '20260202', 23, '20260203', 0]],
+            'Tag vor den Ferien'              => ['20260201', ['', true, $Winter, '20260202', 1, '20260203', 0]],
+            'erster Ferientag'                => ['20260202', [$Winter, true, 'Osterferien Niedersachsen 2026', '20260323', 0, '20260203', 2]],
+            'letzter Ferientag'               => ['20260203', [$Winter, false, 'Osterferien Niedersachsen 2026', '20260323', 0, '20260203', 1]],
+            'erster Schultag'                 => ['20260204', ['', false, 'Osterferien Niedersachsen 2026', '20260323', 47, '20260407', 0]],
+            'eintägige Ferien morgen'         => ['20260514', ['', true, 'Himmelfahrt Niedersachsen 2026', '20260515', 1, '20260515', 0]],
+            'eintägige Ferien heute'          => ['20260515', ['Himmelfahrt Niedersachsen 2026', false, 'Pfingstferien Niedersachsen 2026', '20260526', 0, '20260515', 1]],
+            'vor den Weihnachtsferien'        => ['20261205', ['', false, 'Weihnachtsferien Niedersachsen 2026/2027', '20261223', 18, '20270109', 0]],
+            'in den Weihnachtsferien'         => ['20261231', ['Weihnachtsferien Niedersachsen 2026/2027', true, '', '', 0, '20270109', 10]],
+            'nach den letzten Ferien'         => ['20270110', ['', false, '', '', 0, '', 0]]
+        ];
+    }
+
+    #[DataProvider('States')]
+    public function testEvaluate(string $Day, array $Expected): void
+    {
+        $Events = HolidayCalendar::Parse($this->fixture('niedersachsen-2026.ics'));
+        $this->assertSame(
+            array_combine(
+                [
+                    HolidayCalendar::Holiday, HolidayCalendar::Tomorrow, HolidayCalendar::Next, HolidayCalendar::NextStart,
+                    HolidayCalendar::DaysUntilStart, HolidayCalendar::LastDay, HolidayCalendar::DaysUntilEnd
+                ],
+                $Expected
+            ),
+            HolidayCalendar::Evaluate($Events, $Day)
+        );
+    }
+
+    /**
+     * Schließen Termine direkt aneinander an oder überschneiden sie sich, sind es zusammenhängende Ferien.
+     */
+    public function testEvaluateAdjacentEvents(): void
+    {
+        $Events = [
+            [HolidayCalendar::Name => 'A', HolidayCalendar::Start => '20260301', HolidayCalendar::End => '20260305'],
+            [HolidayCalendar::Name => 'B', HolidayCalendar::Start => '20260305', HolidayCalendar::End => '20260308'],
+            [HolidayCalendar::Name => 'C', HolidayCalendar::Start => '20260307', HolidayCalendar::End => '20260310'],
+            [HolidayCalendar::Name => 'D', HolidayCalendar::Start => '20260401', HolidayCalendar::End => '20260402']
+        ];
+        $State = HolidayCalendar::Evaluate($Events, '20260302');
+        $this->assertSame('A', $State[HolidayCalendar::Holiday]);
+        $this->assertSame('20260309', $State[HolidayCalendar::LastDay]);
+        $this->assertSame(8, $State[HolidayCalendar::DaysUntilEnd]);
+        $this->assertSame('D', $State[HolidayCalendar::Next]);
+        $this->assertSame(0, $State[HolidayCalendar::DaysUntilStart]);
+        // Vor den Ferien zählt das Ende der ganzen Kette
+        $State = HolidayCalendar::Evaluate($Events, '20260228');
+        $this->assertSame('A', $State[HolidayCalendar::Next]);
+        $this->assertSame('20260309', $State[HolidayCalendar::LastDay]);
+        $this->assertSame(1, $State[HolidayCalendar::DaysUntilStart]);
+        $this->assertSame(0, $State[HolidayCalendar::DaysUntilEnd]);
+        $this->assertSame([], array_filter(HolidayCalendar::Evaluate([], '20260228')));
+    }
+
+    /**
+     * Sommerzeit: Die Tage werden unabhängig von der Zeitzone gezählt.
+     */
+    public function testEvaluateAcrossDaylightSaving(): void
+    {
+        $Events = [[HolidayCalendar::Name => 'A', HolidayCalendar::Start => '20260401', HolidayCalendar::End => '20260402']];
+        $this->assertSame(7, HolidayCalendar::Evaluate($Events, '20260325')[HolidayCalendar::DaysUntilStart]);
+    }
+
+    public function testInvalidEncodingIsConverted(): void
+    {
+        $Calendar = "BEGIN:VEVENT\r\nSUMMARY:Ferien Th\xFCringen\r\nDTSTART;VALUE=DATE:20260301\r\nEND:VEVENT\r\n";
+        $this->assertSame('Ferien Thüringen', HolidayCalendar::Parse($Calendar)[0][HolidayCalendar::Name]);
+    }
+
     public function testFoldedLinesAndOtherNotations(): void
     {
         $Calendar = implode("\r\n", [

@@ -11,6 +11,13 @@
             "Yes": "Ja",
             "No": "Nein",
             "No school holidays": "Keine Ferien",
+            "End of school holiday": "Ferienende",
+            "Days until end of school holiday": "Tage bis Ferienende",
+            "Is school holiday tomorrow": "Morgen Ferien ?",
+            "Next school holiday": "Nächste Ferien",
+            "Start of school holiday": "Ferienbeginn",
+            "Days until start of school holiday": "Tage bis Ferienbeginn",
+            " days": " Tage",
             "Calendar could not be loaded.": "Kalender konnte nicht geladen werden.",
             "Invalid URL.": "Ungültige URL."
         }

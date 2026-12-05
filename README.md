@@ -9,7 +9,7 @@
 
 # Schulferien <!-- omit in toc -->
 
-Symcon-Library, die anzeigt, ob heute in einem deutschen Bundesland Schulferien sind.  
+Symcon-Library, die anzeigt, ob in einem deutschen Bundesland Schulferien sind und wann die nächsten beginnen.  
 
 ## Inhaltsverzeichnis <!-- omit in toc -->
 
@@ -27,7 +27,8 @@ Symcon-Library, die anzeigt, ob heute in einem deutschen Bundesland Schulferien 
 ## 1. Funktionsumfang
 
 - Liest den Ferienkalender eines Bundeslandes von [schulferien.eu](https://www.schulferien.eu).
-- Zeigt in zwei Statusvariablen an, ob heute Ferien sind und wie die Ferien heißen.
+- Zeigt an, ob heute und ob morgen Ferien sind und wie die Ferien heißen.
+- Nennt das Ferienende, die nächsten Ferien mit ihrem Beginn und die Tage bis dahin.
 - Der Kalender wird einmal täglich kurz nach Mitternacht abgerufen.
 
 Die Library ist eine Umsetzung des Schulferien-Skripts von kronos aus dem Symcon-Forum: [Schulferien](https://www.symcon.de/forum/threads/20398-Schulferien).  
@@ -47,15 +48,15 @@ Die Library ist eine Umsetzung des Schulferien-Skripts von kronos aus dem Symcon
 
 ### [Schulferien](Schulferien/)
 
-Zeigt für ein Bundesland an, ob heute Schulferien sind, und nennt den Namen der Ferien.  
+Zeigt für ein Bundesland an, ob heute oder morgen Schulferien sind, wann sie enden und wann die nächsten Ferien beginnen.  
 
 ## 5. Anhang
 
 ### 1. GUID der Module
 
-| Modul       | Typ  | GUID                                   |
-| :---------- | :--- | :------------------------------------- |
-| Schulferien | Kern | {3B2628A3-AA47-431F-BF65-074C7002174B} |
+| Modul       | Typ   | GUID                                   |
+| :---------- | :---- | :------------------------------------- |
+| Schulferien | Gerät | {3B2628A3-AA47-431F-BF65-074C7002174B} |
 
 ### 2. Changelog
 
@@ -65,9 +66,15 @@ Zeigt für ein Bundesland an, ob heute Schulferien sind, und nennt den Namen der
 >
 > - Der Kalender wird nur noch einmal täglich kurz nach Mitternacht abgerufen (bisher alle 15 Minuten). Nach einem fehlgeschlagenen Abruf folgt der nächste Versuch nach 15 Minuten.
 > - Als Basis-URL sind nur noch Adressen mit `http://` oder `https://` zulässig.
+> - Das Modul ist jetzt eine Geräte-Instanz. Bestehende Instanzen stehen im Objektbaum nicht mehr unter „Kern Instanzen“, sondern dort, wo sie angelegt wurden, in der Regel in der obersten Ebene. Von dort lassen sie sich in jede Kategorie verschieben und in der Visualisierung anzeigen. Unter `Instanz hinzufügen` steht das Modul jetzt beim Hersteller `schulferien.eu`.
+
+**Neue Statusvariablen:**  
+
+- Schulferien: „Ferienende“, „Tage bis Ferienende“, „Morgen Ferien ?“, „Nächste Ferien“, „Ferienbeginn“ und „Tage bis Ferienbeginn“. Sie werden beim Update auch bei bestehenden Instanzen angelegt.  
 
 **Geändertes Verhalten:**  
 
+- Ist der Anbieter nicht erreichbar, werden die Statusvariablen aus den zuletzt geladenen Terminen berechnet.  
 - Der Instanzstatus zeigt an, wenn der Kalender nicht geladen werden konnte oder die Basis-URL ungültig ist.  
 - Konfigurationsformular, Statusvariablen neuer Instanzen und Meldungen sind auf nicht deutschen Systemen englisch. Bestehende Variablen behalten ihren Namen.  
 - Einstellungen sehr alter Versionen (Adresse von schulferien.org) werden beim Update übernommen.  

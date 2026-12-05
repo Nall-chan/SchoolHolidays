@@ -64,7 +64,8 @@ class SourceTest extends TestCase
         preg_match_all("/Translate\\('((?:[^'\\\\]|\\\\.)*)'\\)/", file_get_contents($this->moduleFolder() . '/module.php'), $Matches);
         $Form = json_decode(file_get_contents($this->moduleFolder() . '/form.json'), true);
         $this->assertIsArray($Form);
-        $Texts = array_merge($Matches[1], $this->captions($Form));
+        // 'Yes' und 'No' werden über eine Variable übersetzt
+        $Texts = array_merge($Matches[1], ['Yes', 'No'], $this->captions($Form));
         $this->assertNotEmpty($Matches[1]);
         foreach (array_unique($Texts) as $Text) {
             $this->assertArrayHasKey($Text, $Locale);
@@ -95,7 +96,7 @@ class SourceTest extends TestCase
     public function testVariableNamesUseTranslate(): void
     {
         preg_match_all('/RegisterVariable\\w+\\([^,]+,\\s*([^,]+),/', file_get_contents($this->moduleFolder() . '/module.php'), $Matches);
-        $this->assertCount(2, $Matches[1]);
+        $this->assertCount(8, $Matches[1]);
         foreach ($Matches[1] as $Name) {
             $this->assertMatchesRegularExpression("/^\\\$this->Translate\\('/", trim($Name));
         }
