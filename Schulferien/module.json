@@ -3,9 +3,7 @@
     "name": "Schulferien",
     "type": 0,
     "vendor": "",
-    "aliases": [
-        "Schulferien"
-    ],
+    "aliases": [],
     "parentRequirements": [],
     "childRequirements": [],
     "implemented": [],

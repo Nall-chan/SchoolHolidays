@@ -1,0 +1,18 @@
+{
+    "translations": {
+        "de": {
+            "Schulferien": "Schulferien",
+            "Federal state": "Bundesland",
+            "Base URL of schulferien.eu": "Basis-URL von schulferien.eu",
+            "Update": "Aktualisieren",
+            "Donations in support of the author are accepted here:": "Schenkungen als Unterstützung für den Autor werden hier akzeptiert:",
+            "Is school holiday": "Sind Ferien ?",
+            "School holiday": "Ferien",
+            "Yes": "Ja",
+            "No": "Nein",
+            "No school holidays": "Keine Ferien",
+            "Calendar could not be loaded.": "Kalender konnte nicht geladen werden.",
+            "Invalid URL.": "Ungültige URL."
+        }
+    }
+}

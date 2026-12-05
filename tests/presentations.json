@@ -1,0 +1,23 @@
+{
+    "_source": "IPS_GetPresentation, Symcon 9.1, 2026-12-05. Parameter je Darstellung; groups nach Variablentyp (0 Boolean, 1 Integer, 2 Float, 3 String).",
+    "{3319437D-7CDE-699D-750A-3C6A3841FA75}": {
+        "name": "Value Presentation",
+        "parameters": ["COLOR", "CONTENT_COLOR", "DISPLAY_TYPE", "ICON", "PERCENTAGE", "PREFIX", "PREVIEW_STYLE", "SHOW_PREVIEW", "SUFFIX", "USAGE_TYPE"],
+        "groups": [
+            {
+                "variableType": [0],
+                "parameters": ["OPTIONS"],
+                "OPTIONS": ["Caption", "ColorActive", "ColorValue", "ContentColorActive", "ContentColorValue", "IconActive", "IconValue", "Value"]
+            },
+            {
+                "variableType": [1, 2],
+                "parameters": ["DECIMAL_SEPARATOR", "DIGITS", "INTERVALS", "INTERVALS_ACTIVE", "MAX", "MIN", "THOUSANDS_SEPARATOR"]
+            },
+            {
+                "variableType": [3],
+                "parameters": ["MULTILINE", "OPTIONS"],
+                "OPTIONS": ["Caption", "ColorActive", "ColorValue", "ContentColorActive", "ContentColorValue", "IconActive", "IconValue", "Value"]
+            }
+        ]
+    }
+}
